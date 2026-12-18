@@ -84,6 +84,11 @@ export interface AgentSettings {
   // agent's chat reply. It does not apply to Mastra's memory tables, which hold an
   // internal agent's chat. 0 sets no limit.
   maxAnswerChars: number;
+  // Runs agents may start in a row on one issue, by a mention or a delegation, before a
+  // person mentions or delegates there again. 0 sets no limit.
+  maxAgentChain: number;
+  // The handle the note of a stopped chain mentions, without "@". Empty mentions nobody.
+  agentChainMention: string;
 }
 
 export const MIN_RUN_SECONDS = 10;
@@ -97,6 +102,8 @@ function defaultAgentSettings(): AgentSettings {
     maxRunSeconds: 240,
     maxConcurrentRuns: 5,
     maxAnswerChars: 200_000,
+    maxAgentChain: 5,
+    agentChainMention: 'admin',
   };
 }
 

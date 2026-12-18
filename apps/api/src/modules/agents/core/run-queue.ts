@@ -218,6 +218,22 @@ export async function enqueueAgentRun(
   return run.id;
 }
 
+// The runs agents started on the issue since a person last started one there. A run the
+// project started itself, such as a schedule's, neither counts nor starts the count again.
+export async function countAgentChain(issueId: number): Promise<number> {
+  const [row] = (await db.execute(sql`
+    SELECT count(*)::int AS n FROM agent_run r
+    WHERE r.issue_id = ${issueId}
+      AND r.started_by_user_id IN (SELECT user_id FROM ai_agent)
+      AND r.id > coalesce((
+        SELECT max(h.id) FROM agent_run h
+        WHERE h.issue_id = ${issueId}
+          AND h.started_by_user_id NOT IN (SELECT user_id FROM ai_agent)
+      ), 0)
+  `)) as unknown as { n: number }[];
+  return row?.n ?? 0;
+}
+
 export interface ClaimedRun {
   id: number;
   agentId: number;

@@ -86,6 +86,19 @@ export const AgentSettingsSchema = t.Object({
       "Characters of an agent's answer that are saved: the output of every run and an " +
       "external agent's chat reply. The rest is cut off. 0 sets no limit.",
   }),
+  maxAgentChain: t.Integer({
+    minimum: 0,
+    maximum: 100,
+    description:
+      'Runs agents may start in a row on one issue, by a mention or a delegation. A mention or ' +
+      'a delegation by a person starts the count again. 0 sets no limit.',
+  }),
+  agentChainMention: t.String({
+    maxLength: 64,
+    pattern: '^[a-zA-Z0-9._-]*$',
+    description:
+      'The handle, without "@", that the note of a stopped agent chain mentions. Empty mentions nobody.',
+  }),
 });
 
 const int = ([minimum, maximum]: readonly [number, number], description: string) =>

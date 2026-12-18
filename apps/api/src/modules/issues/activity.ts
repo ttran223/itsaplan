@@ -17,6 +17,9 @@ import { isActorSource } from '#modules/git/providers';
 import { emitCommentEvent } from './webhook-payload';
 import { addedMentionHandles, parseMentionHandles, resolveMentionHandles } from '#shared/mentions';
 import { mentionReach, queueMentionRuns } from '#modules/mentions/service';
+import { isAgentUser } from '#modules/agents/core/service';
+import { countAgentChain } from '#modules/agents/core/run-queue';
+import { getAgentSettings } from '#modules/settings/service';
 import {
   notifyComment,
   notifyEditedCommentMentions,
@@ -526,26 +529,34 @@ export async function deleteComment(
 // queries run here; the work happens later — in the poller for an internal agent, on
 // the operator's runner for an external one — so creating a comment is never blocked
 // on it.
+// An agent starts another agent only by tagging it, so two agents that answer each other
+// in a thread do not set each other off. An agent never starts itself.
 async function enqueueMentionRuns(
   projectId: number,
   comment: FeedItemRow,
   mentionedAgentUserIds: string[],
 ): Promise<void> {
   if (mentionedAgentUserIds.length === 0 && comment.replyToId == null) return;
+  const author = comment.actorUserId;
+  const byAgent = author != null && (await isAgentUser(author));
   const reachedUserIds = new Set(mentionedAgentUserIds);
-  if (comment.replyToId != null) {
+  if (comment.replyToId != null && !byAgent) {
     const [parent] = await db
       .select({ actorUserId: issueActivity.actorUserId })
       .from(issueActivity)
       .where(eq(issueActivity.id, comment.replyToId));
     if (parent?.actorUserId) reachedUserIds.add(parent.actorUserId);
   }
+  if (author) reachedUserIds.delete(author);
+  if (reachedUserIds.size === 0) return;
   const { agents } = await mentionReach(
     projectId,
     comment.actorUserId,
     { on: 'issue', place: 'comment' },
     { memberIds: [], agentUserIds: [...reachedUserIds] },
   );
+  if (agents.length === 0) return;
+  if (byAgent && (await agentChainStopped(projectId, comment.issueId, author))) return;
   await queueMentionRuns({
     projectId,
     actorUserId: comment.actorUserId,
@@ -553,6 +564,29 @@ async function enqueueMentionRuns(
     prompt: comment.body ?? '',
     source: { issueId: comment.issueId, sourceActivityId: comment.id },
   });
+}
+
+// Whether an agent's mention or delegation on the issue must start no run, because agents
+// already started maxAgentChain runs there in a row. When it must, the agent leaves a note
+// that mentions agentChainMention so a person decides. The note is written quietly, so its
+// own mention starts no run.
+export async function agentChainStopped(
+  projectId: number,
+  issueId: number,
+  agentUserId: string,
+): Promise<boolean> {
+  const { maxAgentChain, agentChainMention } = await getAgentSettings();
+  if (maxAgentChain === 0 || (await countAgentChain(issueId)) < maxAgentChain) return false;
+  const body =
+    `Agents started ${maxAgentChain} runs in a row on this issue, so this agent's mention or ` +
+    'delegation started no run. A mention or a delegation by a person starts agents again.' +
+    (agentChainMention ? ` @${agentChainMention}, please decide the next step.` : '');
+  const note = await createComment({ issueId, actorUserId: agentUserId, body, quiet: true });
+  await notifyComment(projectId, note, {
+    memberIds: (await resolveMentionHandles(projectId, parseMentionHandles(body))).memberIds,
+    agentUserIds: [],
+  });
+  return true;
 }
 
 // --- Activity log ----------------------------------------------------------------
