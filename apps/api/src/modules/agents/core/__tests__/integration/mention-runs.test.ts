@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { db, agentRun } from '@repo/db';
 import { eq } from 'drizzle-orm';
-import { authedApi, type Api, createProject } from '#tests/helpers/app';
+import { apiKeyApi, authedApi, type Api, createProject } from '#tests/helpers/app';
 import { signUpTestUser } from '#tests/helpers/auth';
 import { resetDb } from '#tests/helpers/db';
 import { addProjectMember } from '#tests/helpers/members';
@@ -14,11 +14,10 @@ import { createAgent } from '#tests/helpers/agents';
 // queue is drained by the in-process poller for an internal agent (not exercised
 // here — it makes a live LLM call) and over HTTP by a runner for an external one.
 // This test covers the deterministic half: a mention enqueues a run, a plain comment
-// does not, an owner-scoped external agent ignores other members, and a comment
-// authored by an agent's bot user never enqueues one (the loop guard). agent_run is
-// read through the db; the loop guard is exercised at the store (an agent posts via
-// the in-process add_comment tool, not the HTTP route, since it is not a project
-// member).
+// does not, an owner-scoped external agent ignores other members, and an agent's
+// mention of another agent enqueues one up to the agent chain limit. agent_run is read
+// through the db. An internal agent comments at the store, as its in-process
+// add_comment tool does; an external one over the API with its key.
 
 async function setup() {
   const owner = await signUpTestUser({ name: 'Owner' });
@@ -330,20 +329,107 @@ describe('agent mention runs', () => {
     expect((await runsForIssue(issue.id)).length).toBe(0);
   });
 
-  it("does not queue a run when an agent's bot user authors the mention (loop guard)", async () => {
+  it('queues a run when an external agent mentions another agent over the API', async () => {
     const { asOwner, columnId } = await setup();
-    const author = await createInternalAgent(asOwner, 'Author Bot', 'author');
+    const created = await createAgent(asOwner, 'MKT', {
+      name: 'Ext Bot',
+      username: 'ext',
+      kind: 'external',
+    });
+    const ext = created.data!.agent;
     const target = await createInternalAgent(asOwner, 'Target Bot', 'target');
     const issue = (await createIssue(asOwner, columnId)).data!;
 
-    // An agent comments via the in-process add_comment tool, i.e. createComment with
-    // its own bot user as the author. Even though it mentions another internal agent,
-    // no run is queued — this is what stops agent-to-agent mention loops.
+    const res = await apiKeyApi(created.data!.apiKey!)
+      .issues({ issueId: issue.id })
+      .comments.post({ body: `over to you ${mention(target.username)}` });
+    expect(res.status).toBe(201);
+
+    const queued = await runsForIssue(issue.id);
+    expect(queued.length).toBe(1);
+    // An agent outside any run works for nobody: the run is the project's own work.
+    expect(queued[0]).toMatchObject({
+      agentId: target.id,
+      trigger: 'mention',
+      startedByUserId: ext.userId,
+      requestedByUserId: null,
+    });
+  });
+
+  it('queues no run when an agent mentions itself', async () => {
+    const { asOwner, columnId } = await setup();
+    const agent = await createInternalAgent(asOwner, 'Design Bot', 'design');
+    const issue = (await createIssue(asOwner, columnId)).data!;
+
     await createComment({
       issueId: issue.id,
-      actorUserId: author.userId,
-      body: `over to you ${mention(target.username)}`,
+      actorUserId: agent.userId,
+      body: `noted ${mention(agent.username)}`,
     });
     expect((await runsForIssue(issue.id)).length).toBe(0);
+  });
+
+  it('stops agents at the chain limit with a note, until a person mentions one again', async () => {
+    const { owner, asOwner, columnId } = await setup();
+    await asOwner.god['agent-settings'].put({
+      maxAgentChain: 2,
+      agentChainMention: owner.username,
+    });
+    const first = await createInternalAgent(asOwner, 'First Bot', 'first');
+    const second = await createInternalAgent(asOwner, 'Second Bot', 'second');
+    const issue = (await createIssue(asOwner, columnId)).data!;
+    const byFirst = (body: string) =>
+      createComment({ issueId: issue.id, actorUserId: first.userId, body });
+
+    await byFirst(`one ${mention(second.username)}`);
+    await byFirst(`two ${mention(second.username)}`);
+    expect((await runsForIssue(issue.id)).length).toBe(2);
+
+    await byFirst(`three ${mention(second.username)}`);
+    expect((await runsForIssue(issue.id)).length).toBe(2);
+    const feed = (await asOwner.issues({ issueId: issue.id }).feed.get({ query: {} })).data!.items;
+    const note = feed.find((item) => item.body?.includes('runs in a row'));
+    expect(note).toMatchObject({ actorUserId: first.userId });
+    expect(note!.body).toContain(`@${owner.username}`);
+    const inbox = (await asOwner.notifications.get({ query: {} })).data!.items;
+    expect(inbox.some((n) => n.type === 'mentioned' && n.issueCommentId === note!.id)).toBe(true);
+
+    await asOwner
+      .issues({ issueId: issue.id })
+      .comments.post({ body: `go on ${mention(second.username)}` });
+    await byFirst(`four ${mention(second.username)}`);
+    expect((await runsForIssue(issue.id)).length).toBe(4);
+  });
+
+  it('stops a delegation by an agent at the same chain limit', async () => {
+    const { asOwner, columnId } = await setup();
+    await asOwner.god['agent-settings'].put({ maxAgentChain: 1 });
+    const created = await createAgent(asOwner, 'MKT', {
+      name: 'Ext Bot',
+      username: 'ext',
+      kind: 'external',
+    });
+    const asExt = apiKeyApi(created.data!.apiKey!);
+    const worker = (
+      await createAgent(asOwner, 'MKT', {
+        name: 'Worker',
+        username: 'worker',
+        kind: 'internal',
+        triggerOnAssign: true,
+      })
+    ).data!.agent;
+    const issue = (await createIssue(asOwner, columnId)).data!;
+
+    await createComment({
+      issueId: issue.id,
+      actorUserId: created.data!.agent.userId,
+      body: `look ${mention(worker.username)}`,
+    });
+    expect((await runsForIssue(issue.id)).length).toBe(1);
+
+    await asExt.issues({ issueId: issue.id }).patch({ delegateUserId: worker.userId });
+    expect((await runsForIssue(issue.id)).length).toBe(1);
+    const feed = (await asOwner.issues({ issueId: issue.id }).feed.get({ query: {} })).data!.items;
+    expect(feed.find((item) => item.body?.includes('runs in a row'))!.body).toContain('@admin');
   });
 });

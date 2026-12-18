@@ -236,8 +236,8 @@ project's own work. The initiator is never an agent.
   a member field or an API task.
 - **A schedule starts the run:** no initiator, also when a person runs the schedule by hand.
 - **Another agent starts the run:** the initiator of the run or the chat that agent is in. An agent
-  starts a run by a delegation, a member field or an API task. So a chain of agents works for the
-  person who started the first run.
+  starts a run by a mention in a comment on an issue, a delegation, a member field or an API task.
+  So a chain of agents works for the person who started the first run.
 
 ### When an agent starts a run
 
@@ -258,11 +258,25 @@ running. See [Coding agent setup](../runner.md).
 
 ### Actions that do not start an agent
 
-- A comment of an agent does not start another agent, also with a mention or a reply. This stops
-  agents from starting each other in a loop.
+- A comment of an agent starts another agent only by a mention, never by a reply. A comment of an
+  agent in a document starts no agent.
 - A comment synced from a repository does not start an agent, also with a mention.
-- An agent that delegates an issue to itself, or sets itself in a member field, does not start
-  itself.
+- An agent that mentions itself, delegates an issue to itself, or sets itself in a member field,
+  does not start itself.
+- An agent chain is stopped at its limit. See [Agent chain limit](#agent-chain-limit).
+
+### Agent chain limit
+
+Agents can start each other in a loop on one issue. The api counts the runs agents started on the
+issue since a person last started a run there.
+
+- When the count reaches `maxAgentChain` in the instance agent settings, an agent's mention or
+  delegation on the issue starts no run. The default is 5. 0 sets no limit.
+- The agent then leaves a comment on the issue that mentions `agentChainMention`, `admin` by
+  default, so a person decides the next step. The comment notifies that member and starts no run.
+- A run a person starts on the issue, by a mention, a delegation or another trigger, starts the
+  count again.
+- A run the project started itself, such as a schedule's, neither counts nor starts the count again.
 
 ## Run origin
 

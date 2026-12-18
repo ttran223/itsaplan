@@ -79,6 +79,8 @@ describe('god agent settings', () => {
       maxRunSeconds: 900,
       maxConcurrentRuns: 5,
       maxAnswerChars: 200_000,
+      maxAgentChain: 5,
+      agentChainMention: 'admin',
     });
   });
 
@@ -126,5 +128,19 @@ describe('god agent settings', () => {
       400,
     );
     expect((await god.api.god['agent-settings'].put({ maxAnswerChars: -1 })).status).toBe(400);
+  });
+
+  it('takes an agent chain limit from 0 to 100 and a handle without "@"', async () => {
+    const { god } = await setup();
+    const put = (body: { maxAgentChain?: number; agentChainMention?: string }) =>
+      god.api.god['agent-settings'].put(body);
+
+    expect((await put({ maxAgentChain: 0 })).status).toBe(200);
+    expect((await put({ maxAgentChain: 100 })).status).toBe(200);
+    expect((await put({ maxAgentChain: 101 })).status).toBe(400);
+    expect((await put({ maxAgentChain: -1 })).status).toBe(400);
+    expect((await put({ agentChainMention: 'ops.lead' })).data?.agentChainMention).toBe('ops.lead');
+    expect((await put({ agentChainMention: '' })).status).toBe(200);
+    expect((await put({ agentChainMention: '@admin' })).status).toBe(400);
   });
 });

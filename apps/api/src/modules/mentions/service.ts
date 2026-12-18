@@ -7,6 +7,7 @@ import type { MentionedUsers } from '#shared/mentions';
 import { listAssigneeCandidates, listMemberContexts } from '#modules/members/service';
 import { isAgentUser, listMentionTriggerAgents } from '#modules/agents/core/service';
 import { enqueueAgentRun } from '#modules/agents/core/run-queue';
+import { runOrigin } from '#modules/agents/core/run-initiator';
 
 // Who a mention reaches, for every text that takes one. The fan-out of a comment or a
 // text and the "@" menu both read mentionReach, so the menu offers exactly the people
@@ -115,8 +116,8 @@ export async function listMentionCandidates(
     .map(({ userId, name, username, kind }) => ({ userId, name, username: username!, kind }));
 }
 
-// Queues a run for each agent a comment reached. A comment an agent wrote starts no
-// run, which stops agents from setting each other, or themselves, off.
+// Queues a run for each agent a comment reached. A document comment an agent wrote starts
+// no run. On an issue the caller drops the author and applies the agent chain limit.
 export async function queueMentionRuns(input: {
   projectId: number;
   actorUserId: string | null;
@@ -127,7 +128,9 @@ export async function queueMentionRuns(input: {
     | { documentId: number; sourceDocumentCommentId: string };
 }): Promise<void> {
   if (input.agents.length === 0) return;
-  if (input.actorUserId && (await isAgentUser(input.actorUserId))) return;
+  if ('documentId' in input.source && input.actorUserId && (await isAgentUser(input.actorUserId)))
+    return;
+  const origin = await runOrigin(input.actorUserId);
   for (const agent of input.agents) {
     await enqueueAgentRun({
       agentId: agent.id,
@@ -135,8 +138,7 @@ export async function queueMentionRuns(input: {
       issueId: null,
       sourceActivityId: null,
       ...input.source,
-      requestedByUserId: input.actorUserId,
-      startedByUserId: input.actorUserId,
+      ...origin,
       prompt: input.prompt,
       trigger: 'mention',
     });
