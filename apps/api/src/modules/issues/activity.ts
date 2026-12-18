@@ -528,9 +528,8 @@ export async function deleteComment(
 // so answering an agent in its own thread does not have to tag it again. Only quick
 // queries run here; the work happens later — in the poller for an internal agent, on
 // the operator's runner for an external one — so creating a comment is never blocked
-// on it.
-// An agent starts another agent only by tagging it, so two agents that answer each other
-// in a thread do not set each other off. An agent never starts itself.
+// on it. An agent starts another agent only by tagging it, so two agents that answer
+// each other in a thread do not set each other off. An agent never starts itself.
 async function enqueueMentionRuns(
   projectId: number,
   comment: FeedItemRow,

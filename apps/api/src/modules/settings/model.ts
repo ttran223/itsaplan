@@ -90,8 +90,8 @@ export const AgentSettingsSchema = t.Object({
     minimum: 0,
     maximum: 100,
     description:
-      'Runs agents may start in a row on one issue, by a mention or a delegation. A mention or ' +
-      'a delegation by a person starts the count again. 0 sets no limit.',
+      'Runs agents may start in a row on one issue. Past it, a mention or a delegation by an ' +
+      'agent there starts no run until a person starts one. 0 sets no limit.',
   }),
   agentChainMention: t.String({
     maxLength: 64,

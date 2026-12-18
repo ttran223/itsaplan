@@ -268,13 +268,14 @@ running. See [Coding agent setup](../runner.md).
 ### Agent chain limit
 
 Agents can start each other in a loop on one issue. The api counts the runs agents started on the
-issue, by a mention or a delegation, since a person last started a run there.
+issue since a person last started a run there.
 
 - When the count reaches `maxAgentChain` in the instance agent settings, an agent's mention or
   delegation on the issue starts no run. The default is 5. 0 sets no limit.
 - The agent then leaves a comment on the issue that mentions `agentChainMention`, `admin` by
   default, so a person decides the next step. The comment notifies that member and starts no run.
-- A mention or a delegation by a person starts a run and starts the count again.
+- A run a person starts on the issue, by a mention, a delegation or another trigger, starts the
+  count again.
 - A run the project started itself, such as a schedule's, neither counts nor starts the count again.
 
 ## Run origin
